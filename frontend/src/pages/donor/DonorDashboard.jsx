@@ -1,0 +1,465 @@
+import { useState, useEffect } from 'react';
+import { Plus, Check, X, UtensilsCrossed, ShieldCheck } from 'lucide-react';
+import Navbar from '../../components/common/Navbar';
+import SafetyBanner from '../../components/common/SafetyBanner';
+import EmptyState from '../../components/common/EmptyState';
+import FoodCard from '../../components/listings/FoodCard';
+import TimelineModal from '../../components/listings/TimelineModal';
+import { useAuth } from '../../context/AuthContext';
+import axiosClient from '../../api/axiosClient';
+
+const INITIAL_DEMO_LISTINGS = [
+  {
+    id: 101,
+    title: 'Veg Meals & Sambar Rice (Event Surplus)',
+    donor_name: 'Sangeetha Veg Kitchen',
+    food_type: 'VEG',
+    quantity_servings: 45,
+    prepared_at: new Date(Date.now() - 45 * 60000).toISOString(),
+    consume_by_deadline: new Date(Date.now() + 3.5 * 3600000).toISOString(),
+    locality: 'Sholinganallur',
+    pickup_address: 'No. 14, OMR Main Road, Near Toll Plaza',
+    status: 'REQUESTED',
+    pending_request: {
+      id: 501,
+      ngo_name: 'Helping Hands NGO',
+      note: 'Can pick up within 25 mins for elderly shelter dinner.',
+    },
+    history: [
+      {
+        id: 1,
+        new_status: 'AVAILABLE',
+        remarks: 'Published 45 servings with hygiene verification.',
+        changed_by_name: 'Sangeetha Veg Kitchen',
+        changed_at: new Date(Date.now() - 40 * 60000).toISOString(),
+      },
+      {
+        id: 2,
+        new_status: 'REQUESTED',
+        remarks: 'Requested by Helping Hands NGO.',
+        changed_by_name: 'Helping Hands NGO',
+        changed_at: new Date(Date.now() - 15 * 60000).toISOString(),
+      },
+    ],
+  },
+  {
+    id: 102,
+    title: 'Chapati & Paneer Butter Masala Packs',
+    donor_name: 'Sangeetha Veg Kitchen',
+    food_type: 'VEG',
+    quantity_servings: 30,
+    prepared_at: new Date(Date.now() - 30 * 60000).toISOString(),
+    consume_by_deadline: new Date(Date.now() + 5 * 3600000).toISOString(),
+    locality: 'Sholinganallur',
+    pickup_address: 'No. 14, OMR Main Road, Near Toll Plaza',
+    status: 'AVAILABLE',
+    history: [
+      {
+        id: 1,
+        new_status: 'AVAILABLE',
+        remarks: 'Published 30 servings with hygiene verification.',
+        changed_by_name: 'Sangeetha Veg Kitchen',
+        changed_at: new Date(Date.now() - 25 * 60000).toISOString(),
+      },
+    ],
+  },
+];
+
+export default function DonorDashboard() {
+  const { user } = useAuth();
+  const [listings, setListings] = useState(INITIAL_DEMO_LISTINGS);
+  const [showForm, setShowForm] = useState(false);
+  const [selectedHistory, setSelectedHistory] = useState(null);
+  const [toast, setToast] = useState('');
+
+  const [form, setForm] = useState({
+    title: '',
+    food_type: 'VEG',
+    quantity_servings: 25,
+    hours_valid: 4,
+    locality: user?.locality || 'Sholinganallur',
+    pickup_address: '',
+    safety_verified: false,
+  });
+
+  const triggerToast = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 3500);
+  };
+
+  useEffect(() => {
+    axiosClient
+      .get('/listings/my')
+      .then((res) => {
+        if (Array.isArray(res.data) && res.data.length > 0) {
+          setListings(res.data);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handlePublish = async (e) => {
+    e.preventDefault();
+    if (!form.safety_verified) return;
+
+    const now = new Date();
+    const deadline = new Date(now.getTime() + Number(form.hours_valid) * 3600000);
+
+    const newItem = {
+      id: Date.now(),
+      title: form.title,
+      donor_name: user?.organization_name || user?.name || 'Partner Donor',
+      food_type: form.food_type,
+      quantity_servings: Number(form.quantity_servings),
+      prepared_at: now.toISOString(),
+      consume_by_deadline: deadline.toISOString(),
+      locality: form.locality,
+      pickup_address: form.pickup_address,
+      status: 'AVAILABLE',
+      history: [
+        {
+          id: 1,
+          new_status: 'AVAILABLE',
+          remarks: 'Surplus food published with donor safety declaration.',
+          changed_by_name: user?.name || 'Donor',
+          changed_at: now.toISOString(),
+        },
+      ],
+    };
+
+    try {
+      const res = await axiosClient.post('/listings', newItem);
+      setListings([res.data, ...listings]);
+    } catch {
+      setListings([newItem, ...listings]);
+    }
+
+    setForm({
+      title: '',
+      food_type: 'VEG',
+      quantity_servings: 25,
+      hours_valid: 4,
+      locality: user?.locality || 'Sholinganallur',
+      pickup_address: '',
+      safety_verified: false,
+    });
+    setShowForm(false);
+    triggerToast('Surplus food listing published successfully!');
+  };
+
+  const handleRequestDecision = (listing, decision) => {
+    const newStatus = decision === 'ACCEPT' ? 'ACCEPTED' : 'AVAILABLE';
+    const remark =
+      decision === 'ACCEPT'
+        ? `Accepted request from ${listing.pending_request?.ngo_name}. Volunteer assigned.`
+        : `Rejected request from ${listing.pending_request?.ngo_name}. Re-opened for other NGOs.`;
+
+    setListings((prev) =>
+      prev.map((item) =>
+        item.id === listing.id
+          ? {
+              ...item,
+              status: newStatus,
+              pending_request: null,
+              history: [
+                ...(item.history || []),
+                {
+                  id: Date.now(),
+                  new_status: newStatus,
+                  remarks: remark,
+                  changed_by_name: user?.name || 'Donor',
+                  changed_at: new Date().toISOString(),
+                },
+              ],
+            }
+          : item
+      )
+    );
+    triggerToast(
+      decision === 'ACCEPT'
+        ? 'NGO request approved! Volunteer notified for pickup.'
+        : 'Request declined; listing is available again.'
+    );
+  };
+
+  const handleWithdraw = (listing) => {
+    setListings((prev) =>
+      prev.map((item) =>
+        item.id === listing.id
+          ? {
+              ...item,
+              status: 'CANCELLED',
+              history: [
+                ...(item.history || []),
+                {
+                  id: Date.now(),
+                  new_status: 'CANCELLED',
+                  remarks: 'Listing withdrawn by donor before collection.',
+                  changed_by_name: user?.name || 'Donor',
+                  changed_at: new Date().toISOString(),
+                },
+              ],
+            }
+          : item
+      )
+    );
+    triggerToast('Listing withdrawn.');
+  };
+
+  const pendingApprovals = listings.filter((l) => l.status === 'REQUESTED' && l.pending_request);
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      <Navbar />
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        {toast && (
+          <div className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            {toast}
+          </div>
+        )}
+
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900">Donor Dashboard</h1>
+            <p className="text-sm text-slate-600 mt-0.5">
+              Publish surplus prepared meals and coordinate verified NGO pickups
+            </p>
+          </div>
+
+          <button
+            onClick={() => setShowForm(!showForm)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 transition shadow-sm"
+          >
+            {showForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+            {showForm ? 'Close Form' : 'Publish Surplus Food'}
+          </button>
+        </div>
+
+        <SafetyBanner compact />
+
+        {showForm && (
+          <form
+            onSubmit={handlePublish}
+            className="bg-white p-6 rounded-2xl border border-emerald-200 shadow-sm space-y-4"
+          >
+            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <UtensilsCrossed className="w-4 h-4 text-emerald-600" />
+              New Surplus Food Listing
+            </h2>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Food Description / Items *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={form.title}
+                  onChange={(e) => setForm({ ...form, title: e.target.value })}
+                  placeholder="e.g., Steamed Rice, Dal Tadka & Veg Sabzi"
+                  className="mt-1 w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Food Category *
+                </label>
+                <select
+                  value={form.food_type}
+                  onChange={(e) => setForm({ ...form, food_type: e.target.value })}
+                  className="mt-1 w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                >
+                  <option value="VEG">Pure Veg</option>
+                  <option value="NON_VEG">Non-Veg</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Quantity (Approx. Servings) *
+                </label>
+                <input
+                  type="number"
+                  min={5}
+                  max={1000}
+                  required
+                  value={form.quantity_servings}
+                  onChange={(e) =>
+                    setForm({ ...form, quantity_servings: e.target.value })
+                  }
+                  className="mt-1 w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Consume-By Window (Hours) *
+                </label>
+                <select
+                  value={form.hours_valid}
+                  onChange={(e) => setForm({ ...form, hours_valid: e.target.value })}
+                  className="mt-1 w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                >
+                  <option value={2}>Within 2 Hours (Urgent)</option>
+                  <option value={4}>Within 4 Hours</option>
+                  <option value={6}>Within 6 Hours</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Locality *
+                </label>
+                <select
+                  value={form.locality}
+                  onChange={(e) => setForm({ ...form, locality: e.target.value })}
+                  className="mt-1 w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                >
+                  <option value="Sholinganallur">Sholinganallur</option>
+                  <option value="Thoraipakkam">Thoraipakkam</option>
+                  <option value="Velachery">Velachery</option>
+                  <option value="Adyar">Adyar</option>
+                  <option value="Tambaram">Tambaram</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-3">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Exact Pickup Address & Landmark *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={form.pickup_address}
+                  onChange={(e) =>
+                    setForm({ ...form, pickup_address: e.target.value })
+                  }
+                  placeholder="Building name, street, landmark for volunteer pickup"
+                  className="mt-1 w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                required
+                checked={form.safety_verified}
+                onChange={(e) =>
+                  setForm({ ...form, safety_verified: e.target.checked })
+                }
+                className="mt-0.5 rounded text-emerald-600 focus:ring-emerald-500"
+              />
+              <span className="text-xs text-slate-700 leading-relaxed">
+                I confirm this food is freshly prepared, hygienically stored, and
+                suitable for consumption. Participating organisations will verify
+                physical handover quality.
+              </span>
+            </label>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm"
+              >
+                Publish Donation
+              </button>
+            </div>
+          </form>
+        )}
+
+        {pendingApprovals.length > 0 && (
+          <section className="space-y-3">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-amber-700">
+              Action Required — Pending NGO Requests ({pendingApprovals.length})
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {pendingApprovals.map((item) => (
+                <div
+                  key={item.id}
+                  className="bg-white p-5 rounded-2xl border-2 border-amber-300 shadow-sm flex flex-col justify-between gap-4"
+                >
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-full">
+                        Request from {item.pending_request.ngo_name}
+                      </span>
+                    </div>
+                    <h3 className="text-base font-bold text-slate-900 mt-2">
+                      {item.title} ({item.quantity_servings} servings)
+                    </h3>
+                    <p className="text-xs text-slate-600 mt-1 italic">
+                      "{item.pending_request.note}"
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      onClick={() => handleRequestDecision(item, 'ACCEPT')}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 transition"
+                    >
+                      <Check className="w-4 h-4" />
+                      Accept & Assign Pickup
+                    </button>
+                    <button
+                      onClick={() => handleRequestDecision(item, 'REJECT')}
+                      className="inline-flex items-center justify-center gap-1 py-2 px-3 rounded-xl text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition"
+                    >
+                      <X className="w-4 h-4" />
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section className="space-y-3">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-slate-600">
+            Your Food Listings ({listings.length})
+          </h2>
+
+          {listings.length === 0 ? (
+            <EmptyState
+              title="No surplus food published yet"
+              description="Click 'Publish Surplus Food' above to list extra prepared meals for nearby NGOs."
+            />
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {listings.map((item) => (
+                <FoodCard
+                  key={item.id}
+                  listing={item}
+                  onViewHistory={setSelectedHistory}
+                  secondaryAction={
+                    item.status === 'AVAILABLE' ? handleWithdraw : null
+                  }
+                  secondaryLabel={
+                    item.status === 'AVAILABLE' ? 'Withdraw' : null
+                  }
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      </main>
+
+      <TimelineModal
+        listing={selectedHistory}
+        onClose={() => setSelectedHistory(null)}
+      />
+    </div>
+  );
+}
