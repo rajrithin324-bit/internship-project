@@ -2,11 +2,10 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Sprout, AlertCircle, CheckCircle2 } from 'lucide-react';
 import axiosClient from '../../api/axiosClient';
-import { useAuth } from '../../context/AuthContext';
 
 const LOCALITIES = [
   { name: 'Sholinganallur', lat: 12.901, lng: 80.2279 },
-  { name: 'Thoraipakkam', lat: 12.9386, lng: 80.2377 },
+  { name: 'Thoraipakkam', lat: 12.9416, lng: 80.2362 },
   { name: 'Velachery', lat: 12.9815, lng: 80.218 },
   { name: 'Adyar', lat: 13.0012, lng: 80.2565 },
   { name: 'Tambaram', lat: 12.9249, lng: 80.1 },
@@ -16,6 +15,8 @@ export default function Register() {
   const [form, setForm] = useState({
     name: '',
     email: '',
+    contact_email: '',
+    mobile_number: '',
     password: '',
     role: 'DONOR',
     organization_name: '',
@@ -24,7 +25,6 @@ export default function Register() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const { login } = useAuth();
   const navigate = useNavigate();
 
   const getExpectedSuffix = (role) => {
@@ -39,13 +39,18 @@ export default function Register() {
 
     const normalizedEmail = form.email.trim().toLowerCase();
     const expectedSuffix = getExpectedSuffix(form.role);
+    const cleanMobile = form.mobile_number.replace(/\D/g, '');
 
-    if (!form.name.trim() || !normalizedEmail || !form.password) {
-      setError('All required fields must be filled.');
+    if (!form.name.trim() || !normalizedEmail || !form.contact_email.trim() || !form.password) {
+      setError('All required fields including Gmail ID must be filled.');
       return;
     }
 
-    // Strict frontend check matching backend role format
+    if (cleanMobile.length !== 10) {
+      setError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+
     const isValidFormat =
       form.role === 'DONOR'
         ? normalizedEmail.endsWith('@donor') || normalizedEmail.endsWith('@donar')
@@ -63,21 +68,27 @@ export default function Register() {
       ...form,
       name: form.name.trim(),
       email: normalizedEmail,
+      contact_email: form.contact_email.trim(),
+      mobile_number: cleanMobile,
       latitude: locObj.lat,
       longitude: locObj.lng,
     };
 
     setLoading(true);
     try {
-      const res = await axiosClient.post('/auth/register', payload);
-      // Real PostgreSQL user -> isDemo: false
-      login({ ...res.data.user, isDemo: false }, res.data.token);
-      navigate(`/${res.data.user.role.toLowerCase()}`);
+      await axiosClient.post('/auth/register', payload);
+      navigate('/verify-registration', {
+        state: {
+          email: normalizedEmail,
+          contact_email: form.contact_email.trim(),
+        },
+      });
     } catch (err) {
-      // Never fallback to demo mode on real registration failure!
+      console.error('Registration error:', err);
       setError(
         err.response?.data?.message ||
-          'Registration failed. Please check your backend connection and try again.'
+          err.message ||
+          'Registration failed. Please try again.'
       );
     } finally {
       setLoading(false);
@@ -150,6 +161,20 @@ export default function Register() {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700">
+                Gmail ID (for OTP Verification) *
+              </label>
+              <input
+                type="email"
+                required
+                value={form.contact_email}
+                onChange={(e) => setForm({ ...form, contact_email: e.target.value })}
+                placeholder="e.g., yourname@gmail.com"
+                className="mt-1 w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
                 Organization / Kitchen / NGO Name
               </label>
               <input
@@ -159,6 +184,26 @@ export default function Register() {
                   setForm({ ...form, organization_name: e.target.value })
                 }
                 placeholder="e.g., St. Joseph's Canteen / Hope NGO"
+                className="mt-1 w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                Mobile Number (10 digits) *
+              </label>
+              <input
+                type="tel"
+                required
+                maxLength={10}
+                value={form.mobile_number}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    mobile_number: e.target.value.replace(/\D/g, ''),
+                  })
+                }
+                placeholder="e.g., 9876543210"
                 className="mt-1 w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
               />
             </div>
@@ -216,7 +261,7 @@ export default function Register() {
               disabled={loading}
               className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 transition shadow-sm disabled:opacity-60"
             >
-              {loading ? 'Creating Account...' : 'Create Account'}
+              {loading ? 'Sending Gmail OTP...' : 'Continue & Send Gmail OTP'}
             </button>
           </form>
 

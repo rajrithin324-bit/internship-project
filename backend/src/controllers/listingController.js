@@ -3,6 +3,15 @@ const db = require('../config/db');
 const BIKE_SPEED_KMH = 25;
 const PICKUP_BUFFER_MINS = 15;
 
+// Exact Chennai locality coordinates (prevents the hardcoded 4.3 km fallback)
+const LOCALITY_COORDS = {
+  Sholinganallur: { lat: 12.9010, lng: 80.2279 },
+  Thoraipakkam: { lat: 12.9416, lng: 80.2362 },
+  Velachery: { lat: 12.9815, lng: 80.2180 },
+  Adyar: { lat: 13.0012, lng: 80.2565 },
+  Tambaram: { lat: 12.9249, lng: 80.1000 },
+};
+
 const calculateDistanceKm = (lat1, lon1, lat2, lon2) => {
   const toRad = (val) => (val * Math.PI) / 180;
   const R = 6371;
@@ -25,7 +34,7 @@ const getUrgencyPriority = (deadline) => {
   return 'NORMAL';
 };
 
-// 1. Donor publishes surplus food (timezone-safe)
+// 1. Donor publishes surplus food (timezone-safe + real locality coordinates)
 exports.createListing = async (req, res) => {
   try {
     const {
@@ -57,6 +66,10 @@ exports.createListing = async (req, res) => {
       deadlineDate = new Date(now.getTime() + 4 * 60 * 60 * 1000);
     }
 
+    const coords = LOCALITY_COORDS[locality] || LOCALITY_COORDS.Sholinganallur;
+    const finalLat = latitude || coords.lat;
+    const finalLng = longitude || coords.lng;
+
     const result = await db.query(
       `INSERT INTO food_listings 
        (donor_id, title, food_type, total_servings, remaining_servings, prepared_at, consume_by_deadline, pickup_address, locality, latitude, longitude, pickup_otp, delivery_otp)
@@ -71,8 +84,8 @@ exports.createListing = async (req, res) => {
         deadlineDate.toISOString(),
         pickup_address,
         locality,
-        latitude || 12.9010,
-        longitude || 80.2279,
+        finalLat,
+        finalLng,
         pickup_otp,
         delivery_otp,
       ]
@@ -136,10 +149,11 @@ exports.getDonorListings = async (req, res) => {
   }
 };
 
-// 3. NGO discovers active listings with distance & bike ETA
+// 3. NGO discovers active listings with real distance & bike ETA
 exports.getAvailableListings = async (req, res) => {
   try {
-    const { ngoLat = 12.9386, ngoLng = 80.2377 } = req.query;
+    const ngoCoords = LOCALITY_COORDS[req.user?.locality] || LOCALITY_COORDS.Velachery;
+    const { ngoLat = ngoCoords.lat, ngoLng = ngoCoords.lng } = req.query;
 
     const result = await db.query(
       `SELECT fl.*, u.organization_name AS donor_name, u.mobile_number AS donor_mobile
@@ -185,7 +199,60 @@ exports.getAvailableListings = async (req, res) => {
   }
 };
 
-// 4. NGO requests donation with Volunteer Name & Phone Number
+// 3b. Real registered volunteers matched near Donor or NGO locality
+exports.getNearbyVolunteers = async (req, res) => {
+  try {
+    const { listingId } = req.params;
+    const listingRes = await db.query('SELECT * FROM food_listings WHERE id = $1', [listingId]);
+    if (listingRes.rows.length === 0) {
+      return res.status(404).json({ message: 'Listing not found.' });
+    }
+    const listing = listingRes.rows[0];
+    const ngoCoords = LOCALITY_COORDS[req.user?.locality] || LOCALITY_COORDS.Velachery;
+
+    const volRes = await db.query(
+      `SELECT id, name, email, mobile_number, locality, latitude, longitude, is_available
+       FROM users
+       WHERE role = 'VOLUNTEER' AND is_available = TRUE`
+    );
+
+    const volunteers = volRes.rows
+      .map((v) => {
+        const vCoords = LOCALITY_COORDS[v.locality] || { lat: v.latitude, lng: v.longitude };
+        const distToDonor = calculateDistanceKm(
+          Number(vCoords.lat),
+          Number(vCoords.lng),
+          Number(listing.latitude),
+          Number(listing.longitude)
+        );
+        const distToNgo = calculateDistanceKm(
+          Number(vCoords.lat),
+          Number(vCoords.lng),
+          Number(ngoCoords.lat),
+          Number(ngoCoords.lng)
+        );
+        const nearest_km = Math.min(distToDonor, distToNgo);
+        const nearest_to = distToDonor <= distToNgo ? 'Donor' : 'NGO';
+
+        return {
+          ...v,
+          distance_to_donor_km: distToDonor,
+          distance_to_ngo_km: distToNgo,
+          nearest_km,
+          nearest_to,
+          is_suggested: nearest_km <= 8,
+        };
+      })
+      .sort((a, b) => a.nearest_km - b.nearest_km);
+
+    res.json({ listing, volunteers });
+  } catch (err) {
+    console.error('Nearby volunteers error:', err);
+    res.status(500).json({ message: 'Failed to fetch registered volunteers.' });
+  }
+};
+
+// 4. NGO requests donation with selected real Volunteer
 exports.requestDonation = async (req, res) => {
   try {
     const { id } = req.params;
@@ -280,7 +347,7 @@ exports.respondToRequest = async (req, res) => {
   }
 };
 
-// 6. Volunteer updates handover status with 4-digit OTP check
+// 6. Volunteer updates handover status with 2-step 4-digit OTP check
 exports.updateHandoverStatus = async (req, res) => {
   try {
     const { id } = req.params;
@@ -305,7 +372,10 @@ exports.updateHandoverStatus = async (req, res) => {
       [id, req.user.id, status, remarks || `Status verified and updated to ${status}.`]
     );
 
-    res.json({ message: `Listing updated to ${status}` });
+    res.json({
+      message: `Listing updated to ${status}`,
+      ...(status === 'COLLECTED' ? { delivery_otp: listing.delivery_otp } : {}),
+    });
   } catch (err) {
     res.status(500).json({ message: 'Failed to update handover status.' });
   }

@@ -5,6 +5,7 @@ const {
   createListing,
   getDonorListings,
   getAvailableListings,
+  getNearbyVolunteers,
   requestDonation,
   respondToRequest,
   updateHandoverStatus,
@@ -13,6 +14,7 @@ const {
 router.post('/', verifyToken, allowRoles('DONOR'), createListing);
 router.get('/my', verifyToken, allowRoles('DONOR'), getDonorListings);
 router.get('/available', verifyToken, getAvailableListings);
+router.get('/:listingId/volunteers/nearby', verifyToken, getNearbyVolunteers);
 router.post('/:id/request', verifyToken, allowRoles('NGO'), requestDonation);
 router.patch('/requests/:requestId/respond', verifyToken, allowRoles('DONOR'), respondToRequest);
 router.patch('/:id/status', verifyToken, allowRoles('VOLUNTEER', 'NGO', 'DONOR'), updateHandoverStatus);
