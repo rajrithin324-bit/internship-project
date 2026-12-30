@@ -1,9 +1,11 @@
 const db = require('../config/db');
 
-// Haversine formula to compute exact distance in km between two coordinates
+const BIKE_SPEED_KMH = 25;
+const PICKUP_BUFFER_MINS = 15;
+
 const calculateDistanceKm = (lat1, lon1, lat2, lon2) => {
   const toRad = (val) => (val * Math.PI) / 180;
-  const R = 6371; // Earth radius in km
+  const R = 6371;
   const dLat = toRad(lat2 - lat1);
   const dLon = toRad(lon2 - lon1);
   const a =
@@ -16,7 +18,6 @@ const calculateDistanceKm = (lat1, lon1, lat2, lon2) => {
   return Number((R * c).toFixed(1));
 };
 
-// Compute spoilage urgency priority based on remaining consume-by window
 const getUrgencyPriority = (deadline) => {
   const minsLeft = (new Date(deadline) - new Date()) / 60000;
   if (minsLeft <= 120) return 'CRITICAL';
@@ -24,13 +25,14 @@ const getUrgencyPriority = (deadline) => {
   return 'NORMAL';
 };
 
-// 1. Donor publishes surplus food (real DB record)
+// 1. Donor publishes surplus food (timezone-safe)
 exports.createListing = async (req, res) => {
   try {
     const {
       title,
       food_type,
       quantity_servings,
+      hours_valid,
       consume_by_deadline,
       pickup_address,
       locality,
@@ -42,6 +44,19 @@ exports.createListing = async (req, res) => {
     const delivery_otp = String(Math.floor(1000 + Math.random() * 9000));
     const now = new Date();
 
+    let deadlineDate;
+    if (Number(hours_valid) > 0) {
+      deadlineDate = new Date(now.getTime() + Number(hours_valid) * 60 * 60 * 1000);
+    } else if (consume_by_deadline) {
+      const parsed = new Date(consume_by_deadline);
+      deadlineDate =
+        !isNaN(parsed.getTime()) && parsed > now
+          ? parsed
+          : new Date(now.getTime() + 4 * 60 * 60 * 1000);
+    } else {
+      deadlineDate = new Date(now.getTime() + 4 * 60 * 60 * 1000);
+    }
+
     const result = await db.query(
       `INSERT INTO food_listings 
        (donor_id, title, food_type, total_servings, remaining_servings, prepared_at, consume_by_deadline, pickup_address, locality, latitude, longitude, pickup_otp, delivery_otp)
@@ -52,8 +67,8 @@ exports.createListing = async (req, res) => {
         title,
         food_type,
         quantity_servings,
-        now,
-        consume_by_deadline,
+        now.toISOString(),
+        deadlineDate.toISOString(),
         pickup_address,
         locality,
         latitude || 12.9010,
@@ -121,7 +136,7 @@ exports.getDonorListings = async (req, res) => {
   }
 };
 
-// 3. NGO discovers active non-expired listings with distance & urgency ranking
+// 3. NGO discovers active listings with distance & bike ETA
 exports.getAvailableListings = async (req, res) => {
   try {
     const { ngoLat = 12.9386, ngoLng = 80.2377 } = req.query;
@@ -135,18 +150,33 @@ exports.getAvailableListings = async (req, res) => {
          AND fl.consume_by_deadline > NOW()`
     );
 
+    const nowMs = Date.now();
+
     const ranked = result.rows
-      .map((item) => ({
-        ...item,
-        quantity_servings: item.remaining_servings,
-        distance_km: calculateDistanceKm(
+      .map((item) => {
+        const distance_km = calculateDistanceKm(
           Number(ngoLat),
           Number(ngoLng),
           Number(item.latitude),
           Number(item.longitude)
-        ),
-        urgency: getUrgencyPriority(item.consume_by_deadline),
-      }))
+        );
+        const mins_left = Math.max(
+          0,
+          Math.round((new Date(item.consume_by_deadline).getTime() - nowMs) / 60000)
+        );
+        const est_travel_mins =
+          Math.ceil((distance_km / BIKE_SPEED_KMH) * 60) + PICKUP_BUFFER_MINS;
+
+        return {
+          ...item,
+          quantity_servings: item.remaining_servings,
+          distance_km,
+          est_travel_mins,
+          mins_left,
+          is_reachable: mins_left >= est_travel_mins,
+          urgency: getUrgencyPriority(item.consume_by_deadline),
+        };
+      })
       .sort((a, b) => new Date(a.consume_by_deadline) - new Date(b.consume_by_deadline));
 
     res.json(ranked);
@@ -155,11 +185,11 @@ exports.getAvailableListings = async (req, res) => {
   }
 };
 
-// 4. NGO requests donation (supports partial split servings)
+// 4. NGO requests donation with Volunteer Name & Phone Number
 exports.requestDonation = async (req, res) => {
   try {
     const { id } = req.params;
-    const { claimed_servings, request_note } = req.body;
+    const { claimed_servings, request_note, volunteer_name, volunteer_phone } = req.body;
 
     const listingRes = await db.query('SELECT * FROM food_listings WHERE id = $1', [id]);
     if (listingRes.rows.length === 0) {
@@ -173,26 +203,37 @@ exports.requestDonation = async (req, res) => {
       return res.status(400).json({ message: 'Requested servings exceed available quantity.' });
     }
 
+    const formattedNote = [
+      volunteer_name ? `Volunteer: ${volunteer_name.trim()}` : null,
+      volunteer_phone ? `Phone: ${volunteer_phone.trim()}` : null,
+      request_note ? `Note: ${request_note.trim()}` : null,
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    const finalNote = formattedNote || 'Ready for immediate pickup';
+
     const reqRes = await db.query(
       `INSERT INTO donation_requests (listing_id, ngo_id, claimed_servings, request_note)
        VALUES ($1, $2, $3, $4) RETURNING *`,
-      [id, req.user.id, servingsToClaim, request_note || 'Ready for immediate pickup']
+      [id, req.user.id, servingsToClaim, finalNote]
     );
 
     await db.query(`UPDATE food_listings SET status = 'REQUESTED' WHERE id = $1`, [id]);
     await db.query(
       `INSERT INTO status_history (listing_id, changed_by, new_status, remarks)
        VALUES ($1, $2, 'REQUESTED', $3)`,
-      [id, req.user.id, `Requested ${servingsToClaim} servings: ${request_note || ''}`]
+      [id, req.user.id, `Requested ${servingsToClaim} servings (${finalNote})`]
     );
 
     res.status(201).json(reqRes.rows[0]);
   } catch (err) {
+    console.error('Request donation error:', err);
     res.status(500).json({ message: 'Failed to submit donation request.' });
   }
 };
 
-// 5. Donor approves or rejects NGO request
+// 5. Donor approves or rejects NGO request & returns Pickup OTP
 exports.respondToRequest = async (req, res) => {
   try {
     const { requestId } = req.params;
@@ -202,6 +243,8 @@ exports.respondToRequest = async (req, res) => {
     if (reqRes.rows.length === 0) return res.status(404).json({ message: 'Request not found.' });
 
     const donationReq = reqRes.rows[0];
+    const listingRes = await db.query('SELECT * FROM food_listings WHERE id = $1', [donationReq.listing_id]);
+    const listing = listingRes.rows[0];
 
     if (decision === 'ACCEPT') {
       await db.query(`UPDATE donation_requests SET status = 'ACCEPTED' WHERE id = $1`, [requestId]);
@@ -214,9 +257,14 @@ exports.respondToRequest = async (req, res) => {
       );
       await db.query(
         `INSERT INTO status_history (listing_id, changed_by, new_status, remarks)
-         VALUES ($1, $2, 'ACCEPTED', 'NGO request approved; volunteer pickup unlocked.')`,
+         VALUES ($1, $2, 'ACCEPTED', 'NGO request approved; volunteer pickup unlocked with 4-digit OTP.')`,
         [donationReq.listing_id, req.user.id]
       );
+      return res.json({
+        message: 'Request accepted successfully.',
+        pickup_otp: listing.pickup_otp,
+        delivery_otp: listing.delivery_otp,
+      });
     } else {
       await db.query(`UPDATE donation_requests SET status = 'REJECTED' WHERE id = $1`, [requestId]);
       await db.query(`UPDATE food_listings SET status = 'AVAILABLE' WHERE id = $1`, [donationReq.listing_id]);
@@ -225,9 +273,8 @@ exports.respondToRequest = async (req, res) => {
          VALUES ($1, $2, 'AVAILABLE', 'Request declined by donor; re-opened for NGOs.')`,
         [donationReq.listing_id, req.user.id]
       );
+      return res.json({ message: 'Request rejected successfully.' });
     }
-
-    res.json({ message: `Request ${decision.toLowerCase()}ed successfully.` });
   } catch (err) {
     res.status(500).json({ message: 'Failed to respond to request.' });
   }

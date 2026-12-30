@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Plus, Check, X, UtensilsCrossed, ShieldCheck } from 'lucide-react';
+import { Plus, Check, X, UtensilsCrossed, ShieldCheck, KeyRound } from 'lucide-react';
 import Navbar from '../../components/common/Navbar';
 import SafetyBanner from '../../components/common/SafetyBanner';
 import EmptyState from '../../components/common/EmptyState';
@@ -23,7 +23,7 @@ const INITIAL_DEMO_LISTINGS = [
     pending_request: {
       id: 501,
       ngo_name: 'Helping Hands NGO',
-      note: 'Can pick up within 25 mins for elderly shelter dinner.',
+      request_note: 'Volunteer: Arun | Phone: 9876543210 | Note: Arriving in 25 mins.',
     },
     history: [
       {
@@ -32,34 +32,6 @@ const INITIAL_DEMO_LISTINGS = [
         remarks: 'Published 45 servings with hygiene verification.',
         changed_by_name: 'Sangeetha Veg Kitchen',
         changed_at: new Date(Date.now() - 40 * 60000).toISOString(),
-      },
-      {
-        id: 2,
-        new_status: 'REQUESTED',
-        remarks: 'Requested by Helping Hands NGO.',
-        changed_by_name: 'Helping Hands NGO',
-        changed_at: new Date(Date.now() - 15 * 60000).toISOString(),
-      },
-    ],
-  },
-  {
-    id: 102,
-    title: 'Chapati & Paneer Butter Masala Packs',
-    donor_name: 'Sangeetha Veg Kitchen',
-    food_type: 'VEG',
-    quantity_servings: 30,
-    prepared_at: new Date(Date.now() - 30 * 60000).toISOString(),
-    consume_by_deadline: new Date(Date.now() + 5 * 3600000).toISOString(),
-    locality: 'Sholinganallur',
-    pickup_address: 'No. 14, OMR Main Road, Near Toll Plaza',
-    status: 'AVAILABLE',
-    history: [
-      {
-        id: 1,
-        new_status: 'AVAILABLE',
-        remarks: 'Published 30 servings with hygiene verification.',
-        changed_by_name: 'Sangeetha Veg Kitchen',
-        changed_at: new Date(Date.now() - 25 * 60000).toISOString(),
       },
     ],
   },
@@ -86,7 +58,7 @@ export default function DonorDashboard() {
 
   const triggerToast = (msg) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 3500);
+    setTimeout(() => setToast(''), 4000);
   };
 
   useEffect(() => {
@@ -117,6 +89,7 @@ export default function DonorDashboard() {
       donor_name: user?.organization_name || user?.name || 'Partner Donor',
       food_type: form.food_type,
       quantity_servings: Number(form.quantity_servings),
+      hours_valid: Number(form.hours_valid),
       prepared_at: now.toISOString(),
       consume_by_deadline: deadline.toISOString(),
       locality: form.locality,
@@ -166,22 +139,27 @@ export default function DonorDashboard() {
 
   const handleRequestDecision = async (listing, decision) => {
     const newStatus = decision === 'ACCEPT' ? 'ACCEPTED' : 'AVAILABLE';
-    const remark =
-      decision === 'ACCEPT'
-        ? `Accepted request from ${listing.pending_request?.ngo_name}. Volunteer assigned.`
-        : `Rejected request from ${listing.pending_request?.ngo_name}. Re-opened for other NGOs.`;
+    let pickupOtp = listing.pickup_otp || '4829';
 
     if (!isDemo && listing.pending_request?.id) {
       try {
-        await axiosClient.patch(
+        const res = await axiosClient.patch(
           `/listings/requests/${listing.pending_request.id}/respond`,
           { decision }
         );
+        if (res.data?.pickup_otp) {
+          pickupOtp = res.data.pickup_otp;
+        }
       } catch (err) {
         triggerToast(err.response?.data?.message || 'Failed to update request.');
         return;
       }
     }
+
+    const remark =
+      decision === 'ACCEPT'
+        ? `Accepted request from ${listing.pending_request?.ngo_name}. Share Pickup OTP: ${pickupOtp} with volunteer.`
+        : `Rejected request from ${listing.pending_request?.ngo_name}. Re-opened for other NGOs.`;
 
     setListings((prev) =>
       prev.map((item) =>
@@ -189,6 +167,7 @@ export default function DonorDashboard() {
           ? {
               ...item,
               status: newStatus,
+              pickup_otp: decision === 'ACCEPT' ? pickupOtp : item.pickup_otp,
               pending_request: null,
               history: [
                 ...(item.history || []),
@@ -206,7 +185,7 @@ export default function DonorDashboard() {
     );
     triggerToast(
       decision === 'ACCEPT'
-        ? 'NGO request approved! Volunteer notified for pickup.'
+        ? `Approved! Share Pickup OTP: ${pickupOtp} with the volunteer.`
         : 'Request declined; listing is available again.'
     );
   };
@@ -237,6 +216,10 @@ export default function DonorDashboard() {
 
   const pendingApprovals = listings.filter(
     (l) => l.status === 'REQUESTED' && l.pending_request
+  );
+
+  const acceptedWithOtp = listings.filter(
+    (l) => l.status === 'ACCEPTED' && l.pickup_otp
   );
 
   return (
@@ -387,8 +370,7 @@ export default function DonorDashboard() {
               />
               <span className="text-xs text-slate-700 leading-relaxed">
                 I confirm this food is freshly prepared, hygienically stored, and
-                suitable for consumption. Participating organisations will verify
-                physical handover quality.
+                suitable for consumption.
               </span>
             </label>
 
@@ -430,8 +412,8 @@ export default function DonorDashboard() {
                     <h3 className="text-base font-bold text-slate-900 mt-2">
                       {item.title} ({item.quantity_servings} servings)
                     </h3>
-                    <p className="text-xs text-slate-600 mt-1 italic">
-                      "{item.pending_request.note || item.pending_request.request_note}"
+                    <p className="text-xs text-slate-700 mt-2 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                      {item.pending_request.request_note || item.pending_request.note}
                     </p>
                   </div>
 
@@ -450,6 +432,35 @@ export default function DonorDashboard() {
                       <X className="w-4 h-4" />
                       Reject
                     </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {acceptedWithOtp.length > 0 && (
+          <section className="space-y-3">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-700">
+              Active Pickup Handover — Share OTP With Volunteer
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {acceptedWithOtp.map((item) => (
+                <div
+                  key={`otp-${item.id}`}
+                  className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center justify-between gap-4"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">{item.title}</p>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Ask the arriving volunteer to enter this Pickup OTP:
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 bg-white px-4 py-2 rounded-xl border border-emerald-300 shadow-sm">
+                    <KeyRound className="w-4 h-4 text-emerald-600" />
+                    <span className="text-lg font-mono font-bold tracking-widest text-emerald-700">
+                      {item.pickup_otp}
+                    </span>
                   </div>
                 </div>
               ))}

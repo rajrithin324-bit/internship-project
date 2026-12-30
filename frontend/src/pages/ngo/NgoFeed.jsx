@@ -31,50 +31,6 @@ const SAMPLE_AVAILABLE_FOOD = [
       },
     ],
   },
-  {
-    id: 202,
-    title: 'Chicken Biryani & Raita (Corporate Lunch Surplus)',
-    donor_name: 'TechPark Cafeteria',
-    food_type: 'NON_VEG',
-    quantity_servings: 55,
-    prepared_at: new Date(Date.now() - 50 * 60000).toISOString(),
-    consume_by_deadline: new Date(Date.now() + 1.5 * 3600000).toISOString(),
-    locality: 'Thoraipakkam',
-    pickup_address: 'Tower B Food Court, Okkiyam Thoraipakkam',
-    distance_km: 1.4,
-    status: 'AVAILABLE',
-    history: [
-      {
-        id: 1,
-        new_status: 'AVAILABLE',
-        remarks: '55 sealed biryani containers ready for immediate pickup.',
-        changed_by_name: 'TechPark Cafeteria',
-        changed_at: new Date(Date.now() - 45 * 60000).toISOString(),
-      },
-    ],
-  },
-  {
-    id: 203,
-    title: 'Idli, Sambar & Coconut Chutney (Breakfast Batch)',
-    donor_name: 'A2B Adyar Kitchen',
-    food_type: 'VEG',
-    quantity_servings: 40,
-    prepared_at: new Date(Date.now() - 60 * 60000).toISOString(),
-    consume_by_deadline: new Date(Date.now() + 4 * 3600000).toISOString(),
-    locality: 'Adyar',
-    pickup_address: 'LB Road, Near Adyar Depot',
-    distance_km: 7.8,
-    status: 'AVAILABLE',
-    history: [
-      {
-        id: 1,
-        new_status: 'AVAILABLE',
-        remarks: 'Fresh morning surplus verified for hygiene.',
-        changed_by_name: 'A2B Kitchen Manager',
-        changed_at: new Date(Date.now() - 55 * 60000).toISOString(),
-      },
-    ],
-  },
 ];
 
 export default function NgoFeed() {
@@ -87,6 +43,8 @@ export default function NgoFeed() {
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [maxRadius, setMaxRadius] = useState(10);
   const [requestModalItem, setRequestModalItem] = useState(null);
+  const [volunteerName, setVolunteerName] = useState('');
+  const [volunteerPhone, setVolunteerPhone] = useState('');
   const [requestNote, setRequestNote] = useState('');
   const [selectedHistory, setSelectedHistory] = useState(null);
   const [toast, setToast] = useState('');
@@ -129,10 +87,14 @@ export default function NgoFeed() {
     e.preventDefault();
     if (!requestModalItem) return;
 
+    const combinedSummary = `Volunteer: ${volunteerName.trim()} | Phone: ${volunteerPhone.trim()} | Note: ${requestNote.trim()}`;
+
     if (!isDemo) {
       try {
         await axiosClient.post(`/listings/${requestModalItem.id}/request`, {
-          request_note: requestNote,
+          volunteer_name: volunteerName.trim(),
+          volunteer_phone: volunteerPhone.trim(),
+          request_note: requestNote.trim(),
         });
       } catch (err) {
         triggerToast(
@@ -153,7 +115,7 @@ export default function NgoFeed() {
                 {
                   id: Date.now(),
                   new_status: 'REQUESTED',
-                  remarks: `Donation requested by ${user?.organization_name || 'NGO'}: "${requestNote}"`,
+                  remarks: `Donation requested by ${user?.organization_name || 'NGO'} (${combinedSummary})`,
                   changed_by_name: user?.name || 'NGO Coordinator',
                   changed_at: new Date().toISOString(),
                 },
@@ -164,8 +126,10 @@ export default function NgoFeed() {
     );
 
     setRequestModalItem(null);
+    setVolunteerName('');
+    setVolunteerPhone('');
     setRequestNote('');
-    triggerToast('Donation request sent to donor! Awaiting confirmation.');
+    triggerToast('Donation request & volunteer details sent to donor!');
   };
 
   return (
@@ -185,13 +149,12 @@ export default function NgoFeed() {
             NGO Surplus Food Discovery
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            Browse verified surplus meals nearby, filter by consume-by window, and request pickup
+            Browse verified surplus meals nearby, assign a volunteer, and request pickup
           </p>
         </div>
 
         <SafetyBanner compact />
 
-        {/* Search & Radius/Locality Filters Bar */}
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
@@ -242,7 +205,6 @@ export default function NgoFeed() {
           </div>
         </div>
 
-        {/* Results Grid */}
         {filteredListings.length === 0 ? (
           <EmptyState
             title="No matching food donations nearby"
@@ -268,7 +230,6 @@ export default function NgoFeed() {
         )}
       </main>
 
-      {/* Request Donation Confirmation Modal */}
       {requestModalItem && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
           <form
@@ -277,7 +238,7 @@ export default function NgoFeed() {
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">
-                Request Surplus Donation
+                Request Donation & Assign Volunteer
               </h3>
               <button
                 type="button"
@@ -296,16 +257,46 @@ export default function NgoFeed() {
               </p>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Volunteer Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={volunteerName}
+                  onChange={(e) => setVolunteerName(e.target.value)}
+                  placeholder="e.g., Karthik"
+                  className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Volunteer Phone *
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={volunteerPhone}
+                  onChange={(e) => setVolunteerPhone(e.target.value)}
+                  placeholder="e.g., 9876543210"
+                  className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-slate-700">
-                Pickup Plan & Beneficiary Details *
+                Pickup Plan & Notes *
               </label>
               <textarea
-                rows={3}
+                rows={2}
                 required
                 value={requestNote}
                 onChange={(e) => setRequestNote(e.target.value)}
-                placeholder="e.g., Volunteer arriving in 20 mins with insulated containers for 50 shelter residents."
+                placeholder="e.g., Arriving in 20 mins with insulated containers."
                 className="mt-1 w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
               />
             </div>
