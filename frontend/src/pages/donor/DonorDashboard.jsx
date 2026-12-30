@@ -219,7 +219,9 @@ export default function DonorDashboard() {
   );
 
   const acceptedWithOtp = listings.filter(
-    (l) => l.status === 'ACCEPTED' && l.pickup_otp
+    (l) =>
+      ['ACCEPTED', 'RIDE_STARTED', 'REACHED_LOCATION'].includes(l.status) &&
+      l.pickup_otp
   );
 
   return (
@@ -334,6 +336,7 @@ export default function DonorDashboard() {
                   className="mt-1 w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                 >
                   <option value="Sholinganallur">Sholinganallur</option>
+                  <option value="Semmancheri">Semmancheri</option>
                   <option value="Thoraipakkam">Thoraipakkam</option>
                   <option value="Velachery">Velachery</option>
                   <option value="Adyar">Adyar</option>
@@ -480,19 +483,33 @@ export default function DonorDashboard() {
             />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {listings.map((item) => (
-                <FoodCard
-                  key={item.id}
-                  listing={item}
-                  onViewHistory={setSelectedHistory}
-                  secondaryAction={
-                    item.status === 'AVAILABLE' ? handleWithdraw : null
-                  }
-                  secondaryLabel={
-                    item.status === 'AVAILABLE' ? 'Withdraw' : null
-                  }
-                />
-              ))}
+              {listings.map((item) => {
+                const ngoReport = (item.history || []).find((h) =>
+                  (h.remarks || '').startsWith('NGO Report:')
+                );
+                return (
+                  <div key={item.id} className="space-y-2">
+                    <FoodCard
+                      listing={item}
+                      onViewHistory={setSelectedHistory}
+                      secondaryAction={
+                        item.status === 'AVAILABLE' ? handleWithdraw : null
+                      }
+                      secondaryLabel={
+                        item.status === 'AVAILABLE' ? 'Withdraw' : null
+                      }
+                    />
+                    {ngoReport && (
+                      <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+                        <p className="font-bold">NGO Final Report</p>
+                        <p className="mt-0.5">
+                          {ngoReport.remarks.replace('NGO Report: ', '')}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>

@@ -7,8 +7,10 @@ import {
   CheckCircle2,
   KeyRound,
   Bike,
+  AlertCircle,
 } from 'lucide-react';
 import Navbar from '../../components/common/Navbar';
+import axiosClient from '../../api/axiosClient';
 
 export default function VolunteerRide() {
   const { listingId } = useParams();
@@ -17,6 +19,8 @@ export default function VolunteerRide() {
   // Stages: 'READY' -> 'ON_THE_WAY' -> 'REACHED'
   const [stage, setStage] = useState('READY');
   const [progress, setProgress] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     if (stage !== 'ON_THE_WAY') return;
@@ -32,14 +36,38 @@ export default function VolunteerRide() {
     return () => clearInterval(timer);
   }, [stage]);
 
-  const handleStartRide = () => {
-    setStage('ON_THE_WAY');
-    setProgress(15);
+  const handleStartRide = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      await axiosClient.patch(`/listings/${listingId}/status`, {
+        status: 'RIDE_STARTED',
+        remarks: 'Volunteer started the ride and is on the way to the donor location.',
+      });
+      setStage('ON_THE_WAY');
+      setProgress(15);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to update ride status.');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleReachedLocation = () => {
-    setProgress(100);
-    setStage('REACHED');
+  const handleReachedLocation = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      await axiosClient.patch(`/listings/${listingId}/status`, {
+        status: 'REACHED_LOCATION',
+        remarks: 'Volunteer has reached the donor pickup location.',
+      });
+      setProgress(100);
+      setStage('REACHED');
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to mark location as reached.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -66,6 +94,13 @@ export default function VolunteerRide() {
               {stage === 'REACHED' && 'Reached Donor Location'}
             </span>
           </div>
+
+          {error && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-2 text-xs text-rose-700 font-medium">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
 
           {/* Interactive Route Simulation Bar */}
           <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
@@ -100,22 +135,24 @@ export default function VolunteerRide() {
             {stage === 'READY' && (
               <button
                 type="button"
+                disabled={loading}
                 onClick={handleStartRide}
-                className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 transition shadow-sm inline-flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 transition shadow-sm inline-flex items-center justify-center gap-2"
               >
                 <Bike className="w-4 h-4" />
-                Start Ride
+                {loading ? 'Updating...' : 'Start Ride'}
               </button>
             )}
 
             {stage === 'ON_THE_WAY' && (
               <button
                 type="button"
+                disabled={loading}
                 onClick={handleReachedLocation}
-                className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 transition shadow-sm inline-flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 transition shadow-sm inline-flex items-center justify-center gap-2"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                Mark as Reached Location
+                {loading ? 'Updating...' : 'Mark as Reached Location'}
               </button>
             )}
 
