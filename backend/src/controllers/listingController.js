@@ -24,7 +24,7 @@ const getUrgencyPriority = (deadline) => {
   return 'NORMAL';
 };
 
-// 1. Donor publishes surplus food
+// 1. Donor publishes surplus food (real DB record)
 exports.createListing = async (req, res) => {
   try {
     const {
@@ -78,11 +78,11 @@ exports.createListing = async (req, res) => {
   }
 };
 
-// 2. Donor fetches own listings + audit trail
+// 2. Donor fetches own listings + audit trail + NGO request details
 exports.getDonorListings = async (req, res) => {
   try {
     const listingsRes = await db.query(
-      `SELECT fl.*, u.organization_name AS donor_name
+      `SELECT fl.*, u.organization_name AS donor_name, u.mobile_number AS donor_mobile
        FROM food_listings fl
        JOIN users u ON fl.donor_id = u.id
        WHERE fl.donor_id = $1
@@ -100,7 +100,7 @@ exports.getDonorListings = async (req, res) => {
           [item.id]
         );
         const reqs = await db.query(
-          `SELECT dr.*, u.organization_name AS ngo_name
+          `SELECT dr.*, u.organization_name AS ngo_name, u.mobile_number AS ngo_mobile
            FROM donation_requests dr
            JOIN users u ON dr.ngo_id = u.id
            WHERE dr.listing_id = $1 AND dr.status = 'PENDING' LIMIT 1`,
@@ -120,13 +120,14 @@ exports.getDonorListings = async (req, res) => {
     res.status(500).json({ message: 'Failed to fetch donor listings.' });
   }
 };
+
 // 3. NGO discovers active non-expired listings with distance & urgency ranking
 exports.getAvailableListings = async (req, res) => {
   try {
     const { ngoLat = 12.9386, ngoLng = 80.2377 } = req.query;
 
     const result = await db.query(
-      `SELECT fl.*, u.organization_name AS donor_name
+      `SELECT fl.*, u.organization_name AS donor_name, u.mobile_number AS donor_mobile
        FROM food_listings fl
        JOIN users u ON fl.donor_id = u.id
        WHERE fl.status IN ('AVAILABLE', 'REQUESTED')
@@ -245,7 +246,7 @@ exports.updateHandoverStatus = async (req, res) => {
 
     if (otp) {
       const expectedOtp = status === 'COLLECTED' ? listing.pickup_otp : listing.delivery_otp;
-      if (String(otp) !== String(expectedOtp)) {
+      if (String(otp).trim() !== String(expectedOtp).trim()) {
         return res.status(400).json({ message: 'Invalid 4-digit handover OTP.' });
       }
     }

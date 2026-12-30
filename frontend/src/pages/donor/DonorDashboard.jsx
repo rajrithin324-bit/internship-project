@@ -67,7 +67,9 @@ const INITIAL_DEMO_LISTINGS = [
 
 export default function DonorDashboard() {
   const { user } = useAuth();
-  const [listings, setListings] = useState(INITIAL_DEMO_LISTINGS);
+  const isDemo = Boolean(user?.isDemo);
+
+  const [listings, setListings] = useState(isDemo ? INITIAL_DEMO_LISTINGS : []);
   const [showForm, setShowForm] = useState(false);
   const [selectedHistory, setSelectedHistory] = useState(null);
   const [toast, setToast] = useState('');
@@ -88,15 +90,20 @@ export default function DonorDashboard() {
   };
 
   useEffect(() => {
+    if (isDemo) {
+      setListings(INITIAL_DEMO_LISTINGS);
+      return;
+    }
+
     axiosClient
       .get('/listings/my')
       .then((res) => {
-        if (Array.isArray(res.data) && res.data.length > 0) {
-          setListings(res.data);
-        }
+        setListings(Array.isArray(res.data) ? res.data : []);
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => {
+        setListings([]);
+      });
+  }, [isDemo]);
 
   const handlePublish = async (e) => {
     e.preventDefault();
@@ -105,8 +112,7 @@ export default function DonorDashboard() {
     const now = new Date();
     const deadline = new Date(now.getTime() + Number(form.hours_valid) * 3600000);
 
-    const newItem = {
-      id: Date.now(),
+    const payload = {
       title: form.title,
       donor_name: user?.organization_name || user?.name || 'Partner Donor',
       food_type: form.food_type,
@@ -115,23 +121,34 @@ export default function DonorDashboard() {
       consume_by_deadline: deadline.toISOString(),
       locality: form.locality,
       pickup_address: form.pickup_address,
-      status: 'AVAILABLE',
-      history: [
-        {
-          id: 1,
-          new_status: 'AVAILABLE',
-          remarks: 'Surplus food published with donor safety declaration.',
-          changed_by_name: user?.name || 'Donor',
-          changed_at: now.toISOString(),
-        },
-      ],
     };
 
-    try {
-      const res = await axiosClient.post('/listings', newItem);
-      setListings([res.data, ...listings]);
-    } catch {
-      setListings([newItem, ...listings]);
+    if (isDemo) {
+      const demoItem = {
+        id: Date.now(),
+        ...payload,
+        status: 'AVAILABLE',
+        history: [
+          {
+            id: 1,
+            new_status: 'AVAILABLE',
+            remarks: 'Demo Mode: Surplus food published with safety declaration.',
+            changed_by_name: user?.name || 'Donor',
+            changed_at: now.toISOString(),
+          },
+        ],
+      };
+      setListings([demoItem, ...listings]);
+    } else {
+      try {
+        const res = await axiosClient.post('/listings', payload);
+        setListings([res.data, ...listings]);
+      } catch (err) {
+        triggerToast(
+          err.response?.data?.message || 'Failed to publish listing to server.'
+        );
+        return;
+      }
     }
 
     setForm({
@@ -147,12 +164,24 @@ export default function DonorDashboard() {
     triggerToast('Surplus food listing published successfully!');
   };
 
-  const handleRequestDecision = (listing, decision) => {
+  const handleRequestDecision = async (listing, decision) => {
     const newStatus = decision === 'ACCEPT' ? 'ACCEPTED' : 'AVAILABLE';
     const remark =
       decision === 'ACCEPT'
         ? `Accepted request from ${listing.pending_request?.ngo_name}. Volunteer assigned.`
         : `Rejected request from ${listing.pending_request?.ngo_name}. Re-opened for other NGOs.`;
+
+    if (!isDemo && listing.pending_request?.id) {
+      try {
+        await axiosClient.patch(
+          `/listings/requests/${listing.pending_request.id}/respond`,
+          { decision }
+        );
+      } catch (err) {
+        triggerToast(err.response?.data?.message || 'Failed to update request.');
+        return;
+      }
+    }
 
     setListings((prev) =>
       prev.map((item) =>
@@ -206,7 +235,9 @@ export default function DonorDashboard() {
     triggerToast('Listing withdrawn.');
   };
 
-  const pendingApprovals = listings.filter((l) => l.status === 'REQUESTED' && l.pending_request);
+  const pendingApprovals = listings.filter(
+    (l) => l.status === 'REQUESTED' && l.pending_request
+  );
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -400,7 +431,7 @@ export default function DonorDashboard() {
                       {item.title} ({item.quantity_servings} servings)
                     </h3>
                     <p className="text-xs text-slate-600 mt-1 italic">
-                      "{item.pending_request.note}"
+                      "{item.pending_request.note || item.pending_request.request_note}"
                     </p>
                   </div>
 

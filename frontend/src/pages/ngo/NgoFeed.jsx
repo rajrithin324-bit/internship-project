@@ -79,7 +79,9 @@ const SAMPLE_AVAILABLE_FOOD = [
 
 export default function NgoFeed() {
   const { user } = useAuth();
-  const [listings, setListings] = useState(SAMPLE_AVAILABLE_FOOD);
+  const isDemo = Boolean(user?.isDemo);
+
+  const [listings, setListings] = useState(isDemo ? SAMPLE_AVAILABLE_FOOD : []);
   const [search, setSearch] = useState('');
   const [localityFilter, setLocalityFilter] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
@@ -95,20 +97,25 @@ export default function NgoFeed() {
   };
 
   useEffect(() => {
+    if (isDemo) {
+      setListings(SAMPLE_AVAILABLE_FOOD);
+      return;
+    }
+
     axiosClient
       .get('/listings/available')
       .then((res) => {
-        if (Array.isArray(res.data) && res.data.length > 0) {
-          setListings(res.data);
-        }
+        setListings(Array.isArray(res.data) ? res.data : []);
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => {
+        setListings([]);
+      });
+  }, [isDemo]);
 
   const filteredListings = listings.filter((item) => {
     const matchesSearch =
       item.title.toLowerCase().includes(search.toLowerCase()) ||
-      item.donor_name.toLowerCase().includes(search.toLowerCase());
+      (item.donor_name || '').toLowerCase().includes(search.toLowerCase());
     const matchesLocality =
       localityFilter === 'ALL' || item.locality === localityFilter;
     const matchesCategory =
@@ -122,11 +129,18 @@ export default function NgoFeed() {
     e.preventDefault();
     if (!requestModalItem) return;
 
-    try {
-      await axiosClient.post(`/listings/${requestModalItem.id}/request`, {
-        request_note: requestNote,
-      });
-    } catch {}
+    if (!isDemo) {
+      try {
+        await axiosClient.post(`/listings/${requestModalItem.id}/request`, {
+          request_note: requestNote,
+        });
+      } catch (err) {
+        triggerToast(
+          err.response?.data?.message || 'Failed to send request to server.'
+        );
+        return;
+      }
+    }
 
     setListings((prev) =>
       prev.map((item) =>
@@ -153,6 +167,7 @@ export default function NgoFeed() {
     setRequestNote('');
     triggerToast('Donation request sent to donor! Awaiting confirmation.');
   };
+
   return (
     <div className="min-h-screen bg-slate-50">
       <Navbar />

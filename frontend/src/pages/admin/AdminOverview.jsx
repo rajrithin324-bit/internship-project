@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { BarChart3, Utensils, Building2, CheckCircle2, Search } from 'lucide-react';
 import Navbar from '../../components/common/Navbar';
 import StatusBadge from '../../components/common/StatusBadge';
 import SafetyBanner from '../../components/common/SafetyBanner';
+import { useAuth } from '../../context/AuthContext';
+import axiosClient from '../../api/axiosClient';
 
-const ADMIN_RECORDS = [
+const DEMO_ADMIN_RECORDS = [
   {
     id: 101,
     title: 'Veg Meals & Sambar Rice',
@@ -44,10 +46,40 @@ const ADMIN_RECORDS = [
 ];
 
 export default function AdminOverview() {
+  const { user } = useAuth();
+  const isDemo = Boolean(user?.isDemo);
+
+  const [records, setRecords] = useState(isDemo ? DEMO_ADMIN_RECORDS : []);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [search, setSearch] = useState('');
 
-  const filtered = ADMIN_RECORDS.filter((r) => {
+  useEffect(() => {
+    if (isDemo) {
+      setRecords(DEMO_ADMIN_RECORDS);
+      return;
+    }
+
+    // Real Admin Mode: fetch live PostgreSQL listings
+    axiosClient
+      .get('/listings/available')
+      .then((res) => {
+        const mapped = (res.data || []).map((item) => ({
+          id: item.id,
+          title: item.title,
+          donor: item.donor_name || 'Registered Donor',
+          ngo: item.ngo_name || 'Awaiting NGO Request',
+          servings: item.remaining_servings ?? item.quantity_servings ?? 0,
+          locality: item.locality || '-',
+          status: item.status || 'AVAILABLE',
+        }));
+        setRecords(mapped);
+      })
+      .catch(() => {
+        setRecords([]);
+      });
+  }, [isDemo]);
+
+  const filtered = records.filter((r) => {
     const matchStatus = statusFilter === 'ALL' || r.status === statusFilter;
     const matchQuery =
       r.title.toLowerCase().includes(search.toLowerCase()) ||
@@ -56,11 +88,39 @@ export default function AdminOverview() {
     return matchStatus && matchQuery;
   });
 
+  const totalMeals = records.reduce((sum, r) => sum + Number(r.servings || 0), 0);
+  const activeCount = records.filter((r) =>
+    ['AVAILABLE', 'REQUESTED', 'ACCEPTED', 'COLLECTED', 'IN_TRANSIT'].includes(r.status)
+  ).length;
+  const distributedMeals = records
+    .filter((r) => r.status === 'DISTRIBUTED')
+    .reduce((sum, r) => sum + Number(r.servings || 0), 0);
+
   const stats = [
-    { label: 'Total Meals Listed', value: '220', icon: Utensils, color: 'text-emerald-600 bg-emerald-50' },
-    { label: 'Active Listings', value: '4', icon: BarChart3, color: 'text-blue-600 bg-blue-50' },
-    { label: 'Partner NGOs', value: '12', icon: Building2, color: 'text-amber-600 bg-amber-50' },
-    { label: 'Successfully Distributed', value: '1,480', icon: CheckCircle2, color: 'text-teal-600 bg-teal-50' },
+    {
+      label: 'Total Meals Listed',
+      value: isDemo ? '220' : String(totalMeals),
+      icon: Utensils,
+      color: 'text-emerald-600 bg-emerald-50',
+    },
+    {
+      label: 'Active Listings',
+      value: isDemo ? '4' : String(activeCount),
+      icon: BarChart3,
+      color: 'text-blue-600 bg-blue-50',
+    },
+    {
+      label: 'Partner NGOs',
+      value: isDemo ? '12' : String(new Set(records.map((r) => r.ngo).filter((n) => n !== 'Awaiting NGO Request')).size),
+      icon: Building2,
+      color: 'text-amber-600 bg-amber-50',
+    },
+    {
+      label: 'Successfully Distributed',
+      value: isDemo ? '1,480' : String(distributedMeals),
+      icon: CheckCircle2,
+      color: 'text-teal-600 bg-teal-50',
+    },
   ];
 
   return (
@@ -136,19 +196,27 @@ export default function AdminOverview() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {filtered.map((row) => (
-                  <tr key={row.id} className="hover:bg-slate-50/80 transition">
-                    <td className="py-3 px-4 font-mono text-xs text-slate-500">#{row.id}</td>
-                    <td className="py-3 px-4 font-semibold text-slate-900">{row.title}</td>
-                    <td className="py-3 px-4 text-slate-600">{row.donor}</td>
-                    <td className="py-3 px-4 text-slate-600">{row.ngo}</td>
-                    <td className="py-3 px-4 font-semibold text-slate-800">{row.servings}</td>
-                    <td className="py-3 px-4 text-slate-600">{row.locality}</td>
-                    <td className="py-3 px-4">
-                      <StatusBadge status={row.status} />
+                {filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-8 text-center text-sm text-slate-500">
+                      No live listings found matching your filter.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filtered.map((row) => (
+                    <tr key={row.id} className="hover:bg-slate-50/80 transition">
+                      <td className="py-3 px-4 font-mono text-xs text-slate-500">#{row.id}</td>
+                      <td className="py-3 px-4 font-semibold text-slate-900">{row.title}</td>
+                      <td className="py-3 px-4 text-slate-600">{row.donor}</td>
+                      <td className="py-3 px-4 text-slate-600">{row.ngo}</td>
+                      <td className="py-3 px-4 font-semibold text-slate-800">{row.servings}</td>
+                      <td className="py-3 px-4 text-slate-600">{row.locality}</td>
+                      <td className="py-3 px-4">
+                        <StatusBadge status={row.status} />
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>

@@ -13,6 +13,7 @@ const DEMO_ACCOUNTS = [
     role: 'DONOR',
     locality: 'Sholinganallur',
     organization_name: 'Sangeetha Catering',
+    isDemo: true,
   },
   {
     id: 2,
@@ -21,6 +22,7 @@ const DEMO_ACCOUNTS = [
     role: 'NGO',
     locality: 'Thoraipakkam',
     organization_name: 'Helping Hands Trust',
+    isDemo: true,
   },
   {
     id: 3,
@@ -29,6 +31,7 @@ const DEMO_ACCOUNTS = [
     role: 'VOLUNTEER',
     locality: 'Velachery',
     organization_name: 'ANNAM Logistics',
+    isDemo: true,
   },
   {
     id: 4,
@@ -37,6 +40,7 @@ const DEMO_ACCOUNTS = [
     role: 'ADMIN',
     locality: 'Chennai HQ',
     organization_name: 'ANNAM Platform',
+    isDemo: true,
   },
 ];
 
@@ -71,21 +75,26 @@ export default function Login() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    if (!email || !password) {
-      setError('Please enter both email and password.');
+    const normalizedEmail = email.trim().toLowerCase();
+
+    if (!normalizedEmail || !password) {
+      setError('Please enter both username/email and password.');
       return;
     }
 
     setLoading(true);
     try {
-      const res = await axiosClient.post('/auth/login', { email, password });
-      login(res.data.user, res.data.token);
+      const res = await axiosClient.post('/auth/login', {
+        email: normalizedEmail,
+        password,
+      });
+      // Real PostgreSQL user -> isDemo: false
+      login({ ...res.data.user, isDemo: false }, res.data.token);
       redirectByRole(res.data.user.role);
     } catch (err) {
-      // Fallback error message if backend is offline or credentials fail
       setError(
         err.response?.data?.message ||
-          'Backend not connected yet — use Quick Demo Access below to test roles!'
+          'Invalid username or password. Use Quick Demo Access below to preview roles!'
       );
     } finally {
       setLoading(false);
@@ -93,7 +102,8 @@ export default function Login() {
   };
 
   const handleDemoLogin = (demoUser) => {
-    login(demoUser, 'demo-jwt-token');
+    // Demo user -> isDemo: true (keeps mock data only for demo buttons)
+    login({ ...demoUser, isDemo: true }, 'demo-jwt-token');
     redirectByRole(demoUser.role);
   };
 
@@ -123,15 +133,15 @@ export default function Login() {
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider">
-                Email Address
+                Role Username / Email
               </label>
               <div className="mt-1 relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
                 <input
-                  type="email"
+                  type="text"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@organization.org"
+                  placeholder="name@donor, name@ngo, name@volunteer"
                   className="w-full pl-10 pr-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
                 />
               </div>

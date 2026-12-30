@@ -27,17 +27,42 @@ export default function Register() {
   const { login } = useAuth();
   const navigate = useNavigate();
 
+  const getExpectedSuffix = (role) => {
+    if (role === 'DONOR') return '@donor';
+    if (role === 'NGO') return '@ngo';
+    return '@volunteer';
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    if (!form.name || !form.email || !form.password) {
+
+    const normalizedEmail = form.email.trim().toLowerCase();
+    const expectedSuffix = getExpectedSuffix(form.role);
+
+    if (!form.name.trim() || !normalizedEmail || !form.password) {
       setError('All required fields must be filled.');
+      return;
+    }
+
+    // Strict frontend check matching backend role format
+    const isValidFormat =
+      form.role === 'DONOR'
+        ? normalizedEmail.endsWith('@donor') || normalizedEmail.endsWith('@donar')
+        : normalizedEmail.endsWith(expectedSuffix);
+
+    if (!isValidFormat) {
+      setError(
+        `Invalid username format for ${form.role}. Please use username${expectedSuffix} (e.g., roshan${expectedSuffix})`
+      );
       return;
     }
 
     const locObj = LOCALITIES.find((l) => l.name === form.locality) || LOCALITIES[0];
     const payload = {
       ...form,
+      name: form.name.trim(),
+      email: normalizedEmail,
       latitude: locObj.lat,
       longitude: locObj.lng,
     };
@@ -45,16 +70,21 @@ export default function Register() {
     setLoading(true);
     try {
       const res = await axiosClient.post('/auth/register', payload);
-      login(res.data.user, res.data.token);
-      navigate(`/${form.role.toLowerCase()}`);
+      // Real PostgreSQL user -> isDemo: false
+      login({ ...res.data.user, isDemo: false }, res.data.token);
+      navigate(`/${res.data.user.role.toLowerCase()}`);
     } catch (err) {
-      // Offline demo fallback
-      login({ id: Date.now(), ...payload }, 'demo-jwt-token');
-      navigate(`/${form.role.toLowerCase()}`);
+      // Never fallback to demo mode on real registration failure!
+      setError(
+        err.response?.data?.message ||
+          'Registration failed. Please check your backend connection and try again.'
+      );
     } finally {
       setLoading(false);
     }
   };
+
+  const expectedSuffix = getExpectedSuffix(form.role);
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-center py-10 px-4 sm:px-6 lg:px-8">
@@ -73,8 +103,8 @@ export default function Register() {
       <div className="mt-6 sm:mx-auto sm:w-full sm:max-w-md">
         <div className="bg-white py-7 px-6 shadow-sm border border-slate-200 rounded-2xl sm:px-8">
           {error && (
-            <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 flex items-center gap-2 text-xs text-red-700">
-              <AlertCircle className="w-4 h-4 shrink-0" />
+            <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2 text-xs text-red-700">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
@@ -153,14 +183,14 @@ export default function Register() {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700">
-                  Email *
+                  Role Username *
                 </label>
                 <input
-                  type="email"
+                  type="text"
                   required
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  placeholder="you@example.com"
+                  placeholder={`name${expectedSuffix}`}
                   className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                 />
               </div>
@@ -184,7 +214,7 @@ export default function Register() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 transition shadow-sm"
+              className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 transition shadow-sm disabled:opacity-60"
             >
               {loading ? 'Creating Account...' : 'Create Account'}
             </button>
