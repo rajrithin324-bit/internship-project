@@ -5,6 +5,7 @@ require('./config/db'); // Initializes PostgreSQL connection & tables
 
 const authRoutes = require('./routes/authRoutes');
 const listingRoutes = require('./routes/listingRoutes');
+const otpFlowRoutes = require('./routes/otpFlowRoutes');
 
 const app = express();
 
@@ -19,6 +20,7 @@ app.get('/api/health', (req, res) => {
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/listings', listingRoutes);
+app.use('/api/flow', otpFlowRoutes);
 
 // Global error handler
 app.use((err, req, res, next) => {
